@@ -1,0 +1,42 @@
+name: CD
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Deploy edilecek image tag (örn: SHA veya latest)"
+        required: true
+        default: "latest"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: production   # GitHub Environments ile onay kapısı koyabilirsiniz
+
+    steps:
+      - name: Compute image name
+        id: meta
+        run: |
+          echo "image=ghcr.io/${{ github.repository }}:${{ github.event.inputs.ref }}" >> $GITHUB_OUTPUT
+
+      - name: Show image
+        run: echo "Will deploy ${{ steps.meta.outputs.image }}"
+
+      - name: Install ssh client
+        run: sudo apt-get update && sudo apt-get install -y openssh-client
+
+      - name: Add SSH key
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PROD_SSH_KEY }}
+
+      - name: Known hosts
+        run: |
+          ssh-keyscan -H ${{ secrets.PROD_HOST }} >> ~/.ssh/known_hosts
+
+      - name: Deploy via SSH (docker compose pull & up)
+        run: |
+          ssh ${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }} \
+            "docker login ghcr.io -u ${{ github.actor }} -p ${{ secrets.GITHUB_TOKEN }} && \
+             sed -i 's#ghcr.io/.\\+#${{ steps.meta.outputs.image }}#' ~/app/docker-compose.yml && \
+             cd ~/app && docker compose pull && docker compose up -d && docker image prune -f"
